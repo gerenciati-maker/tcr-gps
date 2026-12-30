@@ -718,13 +718,17 @@ window.onload = function() {
    CARGAR BASE QR
 ===================================================== */
 
-/* Control de conexión inicial a Google Sheets */
+/* Control de conexión inicial a Google Sheets.
+   Si Google Sheets no responde, se permite usar una copia local reciente
+   (máximo 24 horas) guardada en este mismo navegador/dispositivo. */
 let intentoCargaBaseQR = 0;
 let temporizadorCargaBaseQR = null;
 let scriptCargaBaseQR = null;
 let cargaBaseQRFinalizada = false;
 const MAX_INTENTOS_BASE_QR = 3;
 const TIEMPO_ESPERA_BASE_QR = 12000;
+const CLAVE_CACHE_BASE_QR = "AUTORITAS_BASE_QR_CACHE_V1";
+const VIGENCIA_CACHE_BASE_QR = 24 * 60 * 60 * 1000;
 
 function limpiarIntentoBaseQR(callbackName) {
     if (temporizadorCargaBaseQR) {
@@ -744,14 +748,53 @@ function limpiarIntentoBaseQR(callbackName) {
     }
 }
 
+function obtenerCacheBaseQR() {
+    try {
+        const guardado = localStorage.getItem(CLAVE_CACHE_BASE_QR);
+        if (!guardado) return null;
+        const cache = JSON.parse(guardado);
+        if (!cache || !Array.isArray(cache.empleados) || !cache.fecha) return null;
+        if ((Date.now() - Number(cache.fecha)) > VIGENCIA_CACHE_BASE_QR) return null;
+        if (!cache.empleados.length) return null;
+        return cache.empleados;
+    } catch (error) {
+        console.warn("No fue posible leer la copia local de BASE_QR:", error);
+        return null;
+    }
+}
+
+function guardarCacheBaseQR(listaEmpleados) {
+    try {
+        localStorage.setItem(CLAVE_CACHE_BASE_QR, JSON.stringify({
+            fecha: Date.now(),
+            empleados: listaEmpleados
+        }));
+    } catch (error) {
+        console.warn("No fue posible guardar la copia local de BASE_QR:", error);
+    }
+}
+
+function iniciarConCacheBaseQR() {
+    const empleadosGuardados = obtenerCacheBaseQR();
+    if (!empleadosGuardados || cargaBaseQRFinalizada) return false;
+
+    empleados = empleadosGuardados;
+    cargaBaseQRFinalizada = true;
+    mostrarEstado("Conexión limitada. Se utilizará la última base guardada en este dispositivo.");
+    construirServicios();
+    iniciarSistema();
+    return true;
+}
+
 function mostrarErrorCargaBaseQR() {
+    if (iniciarConCacheBaseQR()) return;
+
     const estado = document.getElementById("estado");
     if (!estado) return;
     estado.className = "card error";
     estado.innerHTML =
         "<strong>No fue posible cargar la información del sistema.</strong>" +
-        "<div style=\"margin-top:8px\">La conexión con Google Sheets está tardando o no está disponible. " +
-        "Revisa que tengas datos móviles o Wi-Fi e intenta nuevamente.</div>" +
+        "<div style=\"margin-top:8px\">No se pudo conectar con Google Sheets y este dispositivo no tiene una copia reciente de la base. Conéctate a Wi-Fi o revisa la conexión de datos móviles e intenta nuevamente.</div>" +
         "<button type=\"button\" onclick=\"reintentarCargaBaseQR()\">REINTENTAR CONEXIÓN</button>";
 }
 
@@ -864,6 +907,7 @@ function cargarBaseQR() {
                 throw new Error("La base respondió, pero no contiene empleados activos.");
             }
 
+            guardarCacheBaseQR(empleados);
             cargaBaseQRFinalizada = true;
             construirServicios();
             iniciarSistema();
