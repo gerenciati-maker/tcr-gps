@@ -718,284 +718,182 @@ window.onload = function() {
    CARGAR BASE QR
 ===================================================== */
 
-function cargarBaseQR() {
-
-    const callbackName =
-        "callbackBaseQR_" + Date.now();
-
-
-    window[callbackName] = function(data) {
-
-        try {
-
-            const filas =
-                data.table.rows;
-
-
-            const encabezados =
-                data.table.cols.map(
-                    col => col.label
-                );
-
-
-            const indiceNombre =
-                encabezados.indexOf("Nombre");
-
-
-            const indiceNumero =
-                encabezados.indexOf(
-                    "No de empleado"
-                );
-
-
-            const indiceServicio =
-                encabezados.indexOf("Servicio");
-
-
-            const indiceCodigo =
-                encabezados.indexOf(
-                    "Código servicio"
-                );
-
-
-            const indiceCoordenadas =
-                encabezados.indexOf(
-                    "Coordenadas"
-                );
-
-
-            const indiceRango =
-                encabezados.indexOf("Rango");
-
-
-            const indiceEstatus =
-                encabezados.indexOf("Estatus");
-
-
-            const indicePosicion =
-                encabezados.indexOf("Posición");
-
-            /* RAZÓN SOCIAL es adicional; si no existe, no rompe el sistema. */
-            const indiceRazonSocial =
-                encabezados.indexOf("RAZÓN SOCIAL");
-
-
-            if (
-
-                indiceNombre === -1 ||
-
-                indiceNumero === -1 ||
-
-                indiceServicio === -1 ||
-
-                indiceCodigo === -1 ||
-
-                indiceCoordenadas === -1 ||
-
-                indiceRango === -1 ||
-
-                indiceEstatus === -1 ||
-
-                indicePosicion === -1
-
-            ) {
-
-                mostrarError(
-                    "No se encontraron todas las columnas requeridas en BASE_QR."
-                );
-
-                return;
-
-            }
-
-
-
-            empleados = filas.map(
-                fila => {
-
-                    const c =
-                        fila.c || [];
-
-
-                    function valor(indice) {
-
-                        return (
-
-                            c[indice] &&
-
-                            c[indice].v != null
-
-                        )
-
-                        ?
-
-                        String(
-                            c[indice].v
-                        ).trim()
-
-                        :
-
-                        "";
-
-                    }
-
-
-                    const coordenadas =
-                        valor(
-                            indiceCoordenadas
-                        );
-
-
-                    let lat = null;
-
-                    let lon = null;
-
-
-                    if (coordenadas) {
-
-                        const partes =
-                            coordenadas.split(",");
-
-
-                        if (
-                            partes.length >= 2
-                        ) {
-
-                            lat =
-                                parseFloat(
-                                    partes[0].trim()
-                                );
-
-
-                            lon =
-                                parseFloat(
-                                    partes[1].trim()
-                                );
-
-                        }
-
-                    }
-
-
-                    return {
-
-                        nombre:
-                            valor(
-                                indiceNombre
-                            ),
-
-                        numero:
-                            valor(
-                                indiceNumero
-                            ),
-
-                        servicio:
-                            valor(
-                                indiceServicio
-                            ),
-
-                        codigoServicio:
-                            valor(
-                                indiceCodigo
-                            ),
-
-                        lat:
-                            lat,
-
-                        lon:
-                            lon,
-
-                        rango:
-                            parseFloat(
-                                valor(
-                                    indiceRango
-                                )
-                            ) || 0,
-
-                        estatus:
-                            valor(
-                                indiceEstatus
-                            ),
-
-                        posicion:
-                            valor(
-                                indicePosicion
-                            ).toUpperCase(),
-
-                        razonSocial:
-                            indiceRazonSocial !== -1
-                                ? valor(indiceRazonSocial).toUpperCase()
-                                : ""
-
-                    };
-
-                }
-
-            ).filter(
-
-                empleado =>
-
-                    empleado.estatus ===
-                    "ACTIVO"
-
-            );
-
-
-            construirServicios();
-
-            iniciarSistema();
-
-
+/* Control de conexión inicial a Google Sheets */
+let intentoCargaBaseQR = 0;
+let temporizadorCargaBaseQR = null;
+let scriptCargaBaseQR = null;
+let cargaBaseQRFinalizada = false;
+const MAX_INTENTOS_BASE_QR = 3;
+const TIEMPO_ESPERA_BASE_QR = 12000;
+
+function limpiarIntentoBaseQR(callbackName) {
+    if (temporizadorCargaBaseQR) {
+        clearTimeout(temporizadorCargaBaseQR);
+        temporizadorCargaBaseQR = null;
+    }
+    if (scriptCargaBaseQR) {
+        scriptCargaBaseQR.onerror = null;
+        if (scriptCargaBaseQR.parentNode) {
+            scriptCargaBaseQR.parentNode.removeChild(scriptCargaBaseQR);
         }
-
-        catch(error) {
-
-            console.error(error);
-
-            mostrarError(
-                "No fue posible procesar la base."
-            );
-
-        }
-
-    };
-
-
-    const script =
-        document.createElement("script");
-
-
-    script.src =
-
-        "https://docs.google.com/spreadsheets/d/" +
-
-        ID_ARCHIVO +
-
-        "/gviz/tq" +
-
-        "?gid=" +
-
-        ID_BASE_QR +
-
-        "&tqx=out:json;responseHandler:" +
-
-        callbackName;
-
-
-    script.onerror = function() {
-
-        mostrarError(
-            "No fue posible conectar con Google Sheets."
-        );
-
-    };
-
-
-    document.body.appendChild(script);
-
+        scriptCargaBaseQR = null;
+    }
+    if (callbackName && typeof window[callbackName] === "function") {
+        // Evita errores si Google responde tarde después de un timeout.
+        window[callbackName] = function() {};
+    }
 }
 
+function mostrarErrorCargaBaseQR() {
+    const estado = document.getElementById("estado");
+    if (!estado) return;
+    estado.className = "card error";
+    estado.innerHTML =
+        "<strong>No fue posible cargar la información del sistema.</strong>" +
+        "<div style=\"margin-top:8px\">La conexión con Google Sheets está tardando o no está disponible. " +
+        "Revisa que tengas datos móviles o Wi-Fi e intenta nuevamente.</div>" +
+        "<button type=\"button\" onclick=\"reintentarCargaBaseQR()\">REINTENTAR CONEXIÓN</button>";
+}
 
+function reintentarCargaBaseQR() {
+    if (cargaBaseQRFinalizada) return;
+    intentoCargaBaseQR = 0;
+    cargarBaseQR();
+}
+
+function cargarBaseQR() {
+    if (cargaBaseQRFinalizada) return;
+
+    intentoCargaBaseQR++;
+    const intentoActual = intentoCargaBaseQR;
+    const callbackName = "callbackBaseQR_" + Date.now() + "_" + intentoActual;
+
+    mostrarEstado(
+        intentoActual === 1
+            ? "Conectando con la base de datos..."
+            : "Reintentando conexión con la base de datos (" + intentoActual + "/" + MAX_INTENTOS_BASE_QR + ")..."
+    );
+
+    let intentoResuelto = false;
+
+    function fallarIntento(motivo) {
+        if (intentoResuelto || cargaBaseQRFinalizada || intentoActual !== intentoCargaBaseQR) return;
+        intentoResuelto = true;
+        limpiarIntentoBaseQR(callbackName);
+        console.warn("Carga BASE_QR, intento " + intentoActual + ": " + motivo);
+
+        if (intentoActual < MAX_INTENTOS_BASE_QR) {
+            mostrarEstado("La conexión está tardando. Reintentando automáticamente (" + (intentoActual + 1) + "/" + MAX_INTENTOS_BASE_QR + ")...");
+            setTimeout(function() {
+                if (!cargaBaseQRFinalizada && intentoActual === intentoCargaBaseQR) {
+                    cargarBaseQR();
+                }
+            }, 1500);
+        } else {
+            mostrarErrorCargaBaseQR();
+        }
+    }
+
+    window[callbackName] = function(data) {
+        if (intentoResuelto || cargaBaseQRFinalizada || intentoActual !== intentoCargaBaseQR) return;
+        intentoResuelto = true;
+        limpiarIntentoBaseQR(callbackName);
+
+        try {
+            if (!data || !data.table || !Array.isArray(data.table.rows) || !Array.isArray(data.table.cols)) {
+                throw new Error("Respuesta incompleta de Google Sheets");
+            }
+
+            const filas = data.table.rows;
+            const encabezados = data.table.cols.map(col => col.label);
+            const indiceNombre = encabezados.indexOf("Nombre");
+            const indiceNumero = encabezados.indexOf("No de empleado");
+            const indiceServicio = encabezados.indexOf("Servicio");
+            const indiceCodigo = encabezados.indexOf("Código servicio");
+            const indiceCoordenadas = encabezados.indexOf("Coordenadas");
+            const indiceRango = encabezados.indexOf("Rango");
+            const indiceEstatus = encabezados.indexOf("Estatus");
+            const indicePosicion = encabezados.indexOf("Posición");
+            const indiceRazonSocial = encabezados.indexOf("RAZÓN SOCIAL");
+
+            if (
+                indiceNombre === -1 || indiceNumero === -1 ||
+                indiceServicio === -1 || indiceCodigo === -1 ||
+                indiceCoordenadas === -1 || indiceRango === -1 ||
+                indiceEstatus === -1 || indicePosicion === -1
+            ) {
+                throw new Error("No se encontraron todas las columnas requeridas en BASE_QR.");
+            }
+
+            empleados = filas.map(function(fila) {
+                const c = fila.c || [];
+                function valor(indice) {
+                    return c[indice] && c[indice].v != null
+                        ? String(c[indice].v).trim()
+                        : "";
+                }
+
+                const coordenadas = valor(indiceCoordenadas);
+                let lat = null;
+                let lon = null;
+                if (coordenadas) {
+                    const partes = coordenadas.split(",");
+                    if (partes.length >= 2) {
+                        lat = parseFloat(partes[0].trim());
+                        lon = parseFloat(partes[1].trim());
+                    }
+                }
+
+                return {
+                    nombre: valor(indiceNombre),
+                    numero: valor(indiceNumero),
+                    servicio: valor(indiceServicio),
+                    codigoServicio: valor(indiceCodigo),
+                    lat: lat,
+                    lon: lon,
+                    rango: parseFloat(valor(indiceRango)) || 0,
+                    estatus: valor(indiceEstatus),
+                    posicion: valor(indicePosicion).toUpperCase(),
+                    razonSocial: indiceRazonSocial !== -1 ? valor(indiceRazonSocial).toUpperCase() : ""
+                };
+            }).filter(function(empleado) {
+                return empleado.estatus === "ACTIVO";
+            });
+
+            if (!empleados.length) {
+                throw new Error("La base respondió, pero no contiene empleados activos.");
+            }
+
+            cargaBaseQRFinalizada = true;
+            construirServicios();
+            iniciarSistema();
+        } catch (error) {
+            console.error("Error al procesar BASE_QR:", error);
+            mostrarError("La base de datos respondió, pero no fue posible procesar su información. Contacta a administración.");
+        }
+    };
+
+    scriptCargaBaseQR = document.createElement("script");
+    scriptCargaBaseQR.async = true;
+    scriptCargaBaseQR.src =
+        "https://docs.google.com/spreadsheets/d/" +
+        ID_ARCHIVO +
+        "/gviz/tq?gid=" +
+        ID_BASE_QR +
+        "&tqx=out:json;responseHandler:" +
+        callbackName +
+        "&_=" + Date.now();
+
+    scriptCargaBaseQR.onerror = function() {
+        fallarIntento("Error de red al consultar Google Sheets");
+    };
+
+    temporizadorCargaBaseQR = setTimeout(function() {
+        fallarIntento("Tiempo de espera agotado");
+    }, TIEMPO_ESPERA_BASE_QR);
+
+    document.body.appendChild(scriptCargaBaseQR);
+}
 
 /* =====================================================
    CONSTRUIR SERVICIOS
